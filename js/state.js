@@ -76,7 +76,12 @@ function getAgents()         { return _fbCache.agents; }
 function getConfig()         { return _fbCache.config; }
 
 function getCustom()         { return _fbCache.custom; }
-function saveCustom(d)       { _fbCache.custom = d; _saveField('custom', d); }
+function saveCustom(d)       { 
+    _fbCache.custom = d; 
+    // ALTERADO: Salvando em documento separado
+    _db.collection('visa_state').doc('custom_doc').set({ data: d })
+        .catch(e => console.error('Firestore write [custom_doc]:', e));
+}
 
 function getDeletedIds()     { return _fbCache.deleted; }
 function saveDeletedIds(d)   { _fbCache.deleted = d; _saveField('deleted', d); }
@@ -86,7 +91,12 @@ function saveDisabledIds(d)  { _fbCache.disabled = d; _saveField('disabled', d);
 function isDisabled(id)      { return getDisabledIds().map(String).includes(String(id)); }
 
 function getEditedMap()      { return _fbCache.edited; }
-function saveEditedMap(d)    { _fbCache.edited = d; _saveField('edited', d); }
+function saveEditedMap(d)    { 
+    _fbCache.edited = d; 
+    // ALTERADO: Salvando em documento separado
+    _db.collection('visa_state').doc('edited_doc').set({ data: d })
+        .catch(e => console.error('Firestore write [edited_doc]:', e));
+}
 
 function getBairros()        { return _fbCache.bairros && _fbCache.bairros.length ? _fbCache.bairros : ['Centro']; }
 function saveBairros(d)      { _fbCache.bairros = d; _saveField('bairros', d); }
@@ -131,16 +141,13 @@ function getAuditLogs() { return _fbCache.audit_logs || []; }
 
 function saveAuditLogs(logs) {
     _fbCache.audit_logs = logs;
-    _saveField('audit_logs', logs);
+    // ALTERADO: Salvando em documento separado
+    _db.collection('visa_state').doc('audit_logs_doc').set({ logs: logs })
+        .catch(e => console.error('Firestore write [audit_logs_doc]:', e));
 }
 
 /**
  * Registra uma ação no log de auditoria.
- * @param {string} type      - 'cronograma' | 'estabelecimento' | 'configuracao'
- * @param {string} action    - 'criado' | 'atualizado' | 'ativado' | 'desativado' | 'excluido' | 'alterado' | 'adicionado' | 'removido'
- * @param {string} entity    - Nome da entidade (ex: 'Cronograma', 'Estabelecimento', 'Configuração')
- * @param {string} entityName - Nome específico do item (ex: 'Janeiro/2026', 'Mercado Central')
- * @param {string} details   - Descrição detalhada da ação
  */
 function registrarLog(type, action, entity, entityName, details) {
     const agora = new Date();
@@ -164,7 +171,8 @@ function registrarLog(type, action, entity, entityName, details) {
 
     const logs = getAuditLogs();
     logs.push(entry);
-    if (logs.length > 2000) logs.splice(0, logs.length - 2000);
+    // ALTERADO: Reduzido de 2000 para 500 para evitar estouro de limite no novo documento
+    if (logs.length > 500) logs.splice(0, logs.length - 500); 
     saveAuditLogs(logs);
 }
 

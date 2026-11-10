@@ -80,27 +80,38 @@ async function boot() {
 async function carregarDadosRemotos() {
     const loadEl = document.getElementById('loadingOverlay');
     try {
+        // 1. Carrega o documento principal (configurações leves)
         const snap = await _STATE_REF.get();
         if (snap.exists) {
             const d = snap.data();
             if (d.agents)              _fbCache.agents             = d.agents;
             if (d.config)              _fbCache.config             = d.config;
-            if (d.custom)              _fbCache.custom             = d.custom;
             if (d.deleted)             _fbCache.deleted            = d.deleted;
             if (d.disabled)            _fbCache.disabled           = d.disabled;
-            if (d.edited)              _fbCache.edited             = d.edited;
             if (d.bairros)             _fbCache.bairros            = d.bairros;
             if (d.cronograma_data)     _fbCache.cronograma_data    = d.cronograma_data;
             if (d.legislacao_data)     _fbCache.legislacao_data    = d.legislacao_data;
             if (d.fiscalizacoes_data)  _fbCache.fiscalizacoes_data = d.fiscalizacoes_data;
-            if (d.audit_logs)          _fbCache.audit_logs         = d.audit_logs;
             if (d.users)               _fbCache.users              = d.users;
         }
+
+        // 2. NOVO: Carrega os dados pesados dos documentos separados
+        const [customSnap, editedSnap, logsSnap] = await Promise.all([
+            _db.collection('visa_state').doc('custom_doc').get(),
+            _db.collection('visa_state').doc('edited_doc').get(),
+            _db.collection('visa_state').doc('audit_logs_doc').get()
+        ]);
+
+        if (customSnap.exists) _fbCache.custom = customSnap.data().data || [];
+        if (editedSnap.exists) _fbCache.edited = editedSnap.data().data || {};
+        if (logsSnap.exists)   _fbCache.audit_logs = logsSnap.data().logs || [];
+
     } catch (e) {
         console.warn('Firestore state indisponível:', e);
         showToast('⚠️ Sem conexão com a nuvem.', 'error');
     }
 
+    // 3. Carrega os inativos
     try {
         const inativosSnap = await _INATIVOS_REF.get();
         if (inativosSnap.exists) {
@@ -109,6 +120,7 @@ async function carregarDadosRemotos() {
         }
     } catch (e) { console.warn('Erro ao carregar inativos_data:', e); }
 
+    // 4. Carrega a base original
     let raw = [];
     try {
         const baseSnap = await _BASE_REF.get();
@@ -235,10 +247,6 @@ document.addEventListener('DOMContentLoaded', () => {
 });
 
 // Inicia o sistema (se já estiver logado, boot será chamado pelo auth)
-// Mas como auth.js chama boot após login, e app.js também pode ser chamado diretamente,
-// vamos garantir que boot seja chamado apenas uma vez.
-// O boot já é chamado em auth.js após login, e também pode ser chamado no carregamento.
-// Para evitar duplicidade, vamos verificar se já foi iniciado.
 let _booted = false;
 if (!_booted) {
     _booted = true;
