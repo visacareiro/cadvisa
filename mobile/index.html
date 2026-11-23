@@ -355,7 +355,8 @@
 
     const _fbCache = {
         inspections: {}, custom: [], deleted: [], disabled: [], edited: {}, bairros: [],
-        cronograma_data: [], legislacao_data: [], fiscalizacoes_data: []
+        cronograma_data: [], legislacao_data: [], fiscalizacoes_data: [], inativos_data: [],
+        config: { mesesValidadeFiscalizacao: 4 }
     };
 
     function _saveField(field, value) {
@@ -370,6 +371,8 @@
     function getBairros() { return _fbCache.bairros && _fbCache.bairros.length ? _fbCache.bairros : ['Centro']; }
     function getCronogramaData() { return _fbCache.cronograma_data || []; }
     function getLegislacaoData() { return _fbCache.legislacao_data || []; }
+    function getInativosData() { return _fbCache.inativos_data || []; }
+    function getConfig() { return _fbCache.config || {}; }
 
     const COLOR_HEX = { red: '#e05a6b', green: '#6bcb8b', blue: '#3a7dc9' };
     const COLOR_BG  = { red: 'rgba(224,90,107,0.13)', green: 'rgba(107,203,139,0.13)', blue: 'rgba(58,125,201,0.13)' };
@@ -378,7 +381,7 @@
         if (!r || !r.ultimo_fiscalização) return 'pendente';
         const fiscDate = new Date(r.ultimo_fiscalização + 'T00:00:00');
         if (isNaN(fiscDate.getTime())) return 'pendente';
-        const expiry = new Date(fiscDate); expiry.setMonth(expiry.getMonth() + 4);
+        const expiry = new Date(fiscDate); expiry.setMonth(expiry.getMonth() + (getConfig().mesesValidadeFiscalizacao || 4));
         const now = new Date(); now.setHours(0,0,0,0);
         return now <= expiry ? 'fiscalizado' : 'pendente';
     }
@@ -677,36 +680,64 @@
         document.getElementById('loginOverlay').style.display = 'none';
         document.getElementById('loadingOverlay').style.display = 'flex';
 
-        try {
-            const snap = await _STATE_REF.get();
-            if (snap.exists) {
-                const d = snap.data();
-                ['inspections','custom','deleted','disabled','edited','bairros','cronograma_data','legislacao_data','fiscalizacoes_data'].forEach(k => {
-                    if (d[k] !== undefined) _fbCache[k] = d[k];
-                });
-            }
-        } catch(e) {
-            console.warn('Firestore state:', e);
-            showToast('⚠️ Sem conexão com a nuvem.', 'error');
-        }
-
-        let raw = [];
-        try {
-            const baseSnap = await _BASE_REF.get();
-            if (baseSnap.exists) {
-                const bd = baseSnap.data();
-                if (Array.isArray(bd.estabelecimentos)) raw = bd.estabelecimentos;
-            }
-        } catch(e) {
-            console.warn('Base:', e);
-        }
-        _DADOS_ORIGINAL.length = 0;
-        raw.forEach(r => _DADOS_ORIGINAL.push(r));
+        await carregarDadosRemotos();
 
         document.getElementById('loadingOverlay').style.display = 'none';
         init();
     }
 
+    // Carrega todos os dados do Firestore (mesmo esquema do desktop, direto do servidor)
+    async function carregarDadosRemotos() {
+        const get = ref => ref.get({ source: 'server' }).catch(() => ref.get()); // fallback offline
+        try {
+            const snap = await get(_STATE_REF);
+            if (snap.exists) {
+                const d = snap.data();
+                ['deleted','disabled','bairros','cronograma_data','legislacao_data','fiscalizacoes_data','config'].forEach(k => {
+                    if (d[k] !== undefined) _fbCache[k] = d[k];
+                });
+            }
+            const [customSnap, editedSnap] = await Promise.all([
+                get(_db.collection('visa_state').doc('custom_doc')),
+                get(_db.collection('visa_state').doc('edited_doc'))
+            ]);
+            if (customSnap.exists) _fbCache.custom = customSnap.data().data || [];
+            if (editedSnap.exists) _fbCache.edited = editedSnap.data().data || {};
+        } catch(e) {
+            console.warn('Firestore state:', e);
+            showToast('⚠️ Sem conexão com a nuvem.', 'error');
+        }
+
+        try {
+            const inSnap = await get(_INATIVOS_REF);
+            if (inSnap.exists && Array.isArray(inSnap.data().estabelecimentos)) {
+                _fbCache.inativos_data = inSnap.data().estabelecimentos;
+            }
+        } catch(e) { console.warn('Inativos:', e); }
+
+        let raw = [];
+        try {
+            const baseSnap = await get(_BASE_REF);
+            if (baseSnap.exists) {
+                const bd = baseSnap.data();
+                if (Array.isArray(bd.estabelecimentos)) raw = bd.estabelecimentos;
+            }
+        } catch(e) { console.warn('Base:', e); }
+        _DADOS_ORIGINAL.length = 0;
+        raw.forEach(r => _DADOS_ORIGINAL.push(r));
+    }
+
+    // Atualiza ao voltar para o app (o PWA fica em segundo plano no celular)
+    let _ultimaCarga = Date.now();
+    document.addEventListener('visibilitychange', async () => {
+        if (document.visibilityState === 'visible' && _currentUser && Date.now() - _ultimaCarga > 30000) {
+            _ultimaCarga = Date.now();
+            await carregarDadosRemotos();
+            init();
+        }
+    });
+
+    let _jaIniciou = false;
     function init() {
         rebuildDADOS();
 
@@ -722,7 +753,7 @@
 
         const agora = new Date();
         const anoSel = document.getElementById('cronoAno');
-        if (anoSel) {
+        if (anoSel && !anoSel.options.length) {
             for (let a = agora.getFullYear() - 1; a <= agora.getFullYear() + 2; a++) {
                 const opt = document.createElement('option');
                 opt.value = a;
@@ -732,9 +763,10 @@
             }
         }
         const mesSel = document.getElementById('cronoMes');
-        if (mesSel) mesSel.value = agora.getMonth() + 1;
+        if (mesSel && !_jaIniciou) mesSel.value = agora.getMonth() + 1;
 
-        navigate('estabelecimentos');
+        navigate(_jaIniciou && typeof currentPage !== 'undefined' && currentPage ? currentPage : 'estabelecimentos');
+        _jaIniciou = true;
     }
 
     // ============================================================

@@ -7,7 +7,7 @@
  *   • Demais recursos externos   → Network-First c/ fallback de cache
  */
 
-const CACHE_NAME   = 'cadvisa-v1';
+const CACHE_NAME   = 'cadvisa-v2';
 const SHELL_ASSETS = [
   './',
   './index.html',
@@ -73,7 +73,14 @@ self.addEventListener('fetch', event => {
     return;
   }
 
-  // 3. App shell (mesmo origem, GET) → Cache-First
+  // 3a. Páginas HTML / navegação → Network-First (sempre a versão mais recente)
+  if (request.method === 'GET' && url.origin === self.location.origin &&
+      (request.mode === 'navigate' || url.pathname.endsWith('.html') || url.pathname.endsWith('/'))) {
+    event.respondWith(networkFirst(request));
+    return;
+  }
+
+  // 3b. Demais assets do shell (mesmo origem, GET) → Cache-First
   if (request.method === 'GET' && url.origin === self.location.origin) {
     event.respondWith(cacheFirst(request));
     return;
